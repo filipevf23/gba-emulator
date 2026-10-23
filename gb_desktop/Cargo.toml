@@ -1,0 +1,10 @@
+[package]
+name = "gb_desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gb_core = {path = "../gb_core"}
+eframe = "0.27"
+rfd = "0.14"
+image = { version = "0.24", features = ["png"] }
