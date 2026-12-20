@@ -505,8 +505,16 @@ impl CPU {
 
     fn inc_r8(&mut self, r: u8) {
         let r: u8 = self.get_r8(r8);
-        set_r8(r+1);
+        set_r8(r+1u8);
         self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, 1u8));
+        self.set_flags_on_cond(FLAG_Z, r == 0);
+        self.clear_flags(FLAG_N);
+    }
+
+    fn inc_hl(&mut self, mem: &mutMemory) {
+        let hl: u8 = mem.wram[self.get_hl() as usize];
+        set_r8(hl+1u8);
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hl, 1u8));
         self.set_flags_on_cond(FLAG_Z, r == 0);
         self.clear_flags(FLAG_N);
     }
@@ -516,17 +524,10 @@ impl CPU {
     fn add_hl_r16(&mut self, r16: u8) {
         let hl: u16 = self.get_hl();
         let r: u16  = self.get_r16(r16);
-
         let sum: u32 = hl as u32 + r as u32;
-        self.clear_flags(FLAG_N);
-        
-        if ((hl & 0x0FFF) + (r & 0x0FFF)) > 0x0FFF {
-            self.set_flags(FLAG_H);
-        } else {
-            self.clear_flags(FLAG_H);
-        }
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit11_u16(hl, r));
 
+        self.clear_flags(FLAG_N);
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit11_u16(hl, r));
         self.set_flags_on_cond(FLAG_C, sum > 0xFFFF);
         self.set_hl((sum & 0xFFFF) as u16);
     }
@@ -534,51 +535,33 @@ impl CPU {
     fn add_hl_sp(&mut self) {
         let hl: u16 = self.get_hl();
         let sum: u32 = self.sp as u32 + hl as u32;
-        self.n_flag = false;
-        if (this.sp & 0x0FFF) + (hl & 0x0FFF) > 0x0FFF {
-            self.set_flags(FLAG_H);
-        }
-        if sum > 0xFFFF {
-            self.set_flags(FLAG_C);
-        }
+        self.clear_flags(FLAG_N);
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit11_u16(hl, this.sp));
+        self.set_flags_on_cond(FLAG_C, sum > 0xFFFF);
         self.set_hl((sum & 0xFFFF) as u16);
     }
 
     fn and_a_hl(&mut self, mem: &mutMemory) {
-        self.acc = self.acc & mem.wram[(self.v[H] << 8 + self.v[L]) as usize];
+        self.acc &= mem.wram[self.get_hl() as usize];
         self.zero_flag = false;
         self.n_flag = false;
         self.half_carry = true;
         self.carry = false;
+        self.clear_flags(FLAG_Z | FLAG_N | FLAG_C);
+        self.set_flags(FLAG_H);
     }
     // There are missing instructions between these two
 
-    fn dec_r16(&mut self, r: usize) {
-        self.v[r] -= 1u16;
+    fn dec_r16(&mut self, r16: u8) {
+        self.set_r16(r16, self.get_r16(r16) - 1u16);
     }
 
     fn dec_sp(&mut self) {
         self.sp -= 1u16;
     }
 
-    fn inc_hl(&mut self, mem: &mutMemory) {
-        self.half_carry = (mem.wram[(self.v[H] << 8 + self.v[L]) as usize] % 0x10) == 0xF;
-        mem.wram[(self.v[H] << 8 + self.v[L]) as usize] += 1u8;
-        self.zero_flag = mem.wram[(self.v[H] << 8 + self.v[L]) as usize] == 0u8;
-        self.n_flag = false;
-    }
-
-    fn inc_r16(&mut self, r:usize) {
-        if self.v[r+1] == 0xFFu8 {
-            self.v[r+1] = 0u8;
-            if self.v[r] == 0xFFu8 {
-                self.v[r] = 0u8;
-            } else {
-                self.v[r] += 1;
-            }
-        } else {
-            self.v[r+1] += 1;
-        }
+    fn inc_r16(&mut self, r16: u16) {
+        self.set_r16(r16, self.get_r16(r16) + 1u16);
     }
 
     fn inc_sp(&mut self) {
@@ -591,159 +574,127 @@ impl CPU {
 
     /* Load - 8 bit */
 
-    fn ld_r8_r8(&mut self, r_save: usize, r_copy: usize) {
+    fn ld_r8_r8(&mut self, r_save: u8, r_copy: u8) {
+        /*  Storing a register into itself is a no-op; however, some Game Boy emulators 
+         *  interpret LD B,B as a breakpoint, or LD D,D as a debug message (such as BGB). 
+         *  (from: rgbds.gbdev.io) */
         if r_save == r_copy {
             println!("Warning! : Load R8,R8 => Stored register into itself.");
         }
-        self.v[r_save] = self.v[r_copy];
+        self.set_r8(r_save, self.get_r8(r_copy));
     }
 
-    fn ld_r8_n8(&mut self, r: usize, n8: u8) {
-        self.v[r] = n8;
+    fn ld_r8_n8(&mut self, r8: u8, n8: u8) {
+        self.set_r8(r8, n8);
     }
 
-    fn ld_hl_n8(&mut self, n8: u8, mem: &mutMemory) {
-        mem.wram[((self.v[H] << 8) + self.v[L]) as usize] = n8;
+    fn ld_hl_n8(&mut self, n8: u8, mem: &mut Memory) {
+        mem.wram[self.get_hl() as usize] = n8;
     }
 
-    fn ld_r8_hl(&mut self, r: usize, mem: &mutMemory) {
-        self.v[r] = mem.wram[((self.v[H] << 8) + self.v[L]) as usize];
+    fn ld_r8_hl(&mut self, r8: u8, mem: &mut Memory) {
+        self.set_r8(r8, mem.wram[self.get_hl() as usize]);
     }
 
-    fn ld_a_hld(&mut self, mem: &mutMemory) {
-        self.acc = mem.wram[((self.v[H] as u16) << 8 + self.v[L])  as usize];
-        if self.v[L] == 0u8 {
-            if self.v[H] == 0u8 {
-                self.v[H] = 0xFF;
-            } else {
-                self.v[H] -= 1u8;
-            }
-            self.v[L] = 0xFF;
-        } else {
-            self.v[L] -= 1u8;
-        }
+    fn ld_a_hld(&mut self, mem: &mut Memory) {
+        let hl: u8 = self.get_hl();
+        self.acc = mem.wram[hl as usize];
+        self.set_hl(hl - 1u8);
     }
 
-    fn ld_a_hli(&mut self, mem: &mutMemory) {
-        self.acc = mem.wram[((self.v[H] as u16) << 8 + self.v[L])  as usize];
-        if self.v[L] == 0xFF {
-            if self.v[H] == 0xFF {
-                self.v[H] = 0u8;
-            } else {
-                self.v[H] += 1u8;
-            }
-            self.v[L] = 0u8;
-        } else {
-            self.v[L] += 1u8;
-        }
+    fn ld_a_hli(&mut self, mem: &mut Memory) {
+        let hl: u8 = self.get_hl();
+        self.acc = mem.wram[hl as usize];
+        self.set_hl(hl + 1u8);
+    }
+
+    fn ld_hli_a(&mut self, mem: &mut Memory) {
+        let hl: u8 = self.get_hl();
+        mem.wram[hl as usize] = self.acc;
+        self.set_hl(hl + 1u8);
+    }
+
+    fn ld_hld_a(&mut self, mem: &mut Memory) {
+        let hl: u8 = self.get_hl();
+        mem.wram[hl as usize] = self.acc;
+        self.set_hl(hl - 1u8);
     }
 
     /* Load - 16 bit */
 
-    fn ld_r16_n16(&mut self, r: usize, n16: u16) {
-        self.v[r] = (n16 / 0x100) as u8;
-        self.v[r+1] = (n16 % 0x100) as u8;
+    fn ld_r16_n16(&mut self, r16: u16, n16: u16) {
+        self.set_r16(r16, n16);
     }
 
-    fn ld_r16_a(&mut self, r: usize, mem: &mutMemory) {
-        mem.wram[((self.v[r] << 8) + self.v[r+1]) as usize] = self.acc;
+    fn ld_r16_a(&mut self, r16: u16, mem: &mut Memory) {
+        mem.wram[self.get_r16(r16) as usize] = self.acc;
     }
 
-    fn ld_n16_a(&mut self, n16: u16, mem: &mutMemory) {
+    fn ld_n16_a(&mut self, n16: u16, mem: &mut Memory) {
         mem.wram[n16 as usize] = self.acc;
     }
 
-    fn ldh_n16_a(&mut self, n16: u16, mem: &mutMemory) {
-        mem.wram[(0xFF00 + (n16 % 0x100)) as usize] = self.acc;
+    fn ldh_n16_a(&mut self, n16: u16, mem: &mut Memory) {
+        mem.wram[(0xFF00 | self.get_low(n16) as u16) as usize] = self.acc;
     }
 
-    fn ldh_c_a(&mut self, mem: &mutMemory) {
-        mem.wram[(0xFF00 + self.v[C]) as usize] = self.acc;
+    fn ldh_c_a(&mut self, mem: &mut Memory) {
+        mem.wram[(0xFF00 | self.c as u16) as usize] = self.acc;
     }
 
-    fn ld_a_r16(&mut self, r: usize, mem: &mutMemory) {
-        self.acc = mem.wram[((self.v[r] << 8)as u16 + self.v[r+1]) as usize];
+    fn ld_a_r16(&mut self, r16: u16, mem: &mut Memory) {
+        self.acc = mem.wram[self.get_r16(r16) as usize];
     }
 
-    fn ld_a_n16(&mut self, n16: u16, mem: &mutMemory) {
+    fn ld_a_n16(&mut self, n16: u16, mem: &mut Memory) {
         self.acc = mem.wram[n16 as usize];
     }
 
-    fn ldh_a_n16(&mut self, n16: u16, mem: &mutMemory) {
-        self.acc = mem.wram[(0xFF00 + (n16 % 0x100)) as usize];
+    fn ldh_a_n16(&mut self, n16: u16, mem: &mut Memory) {
+        self.acc = mem.wram[(0xFF00 | (n16 & 0x00FF)) as usize];
     }
 
-    fn ldh_a_c(&mut self, mem: &mutMemory) {
-        self.acc = mem.wram[(0xFF00 + self.v[C]) as usize];
-    }
-
-    fn ld_hli_a(&mut self, mem: &mutMemory) {
-        mem.wram[((self.v[H] as u16) << 8 + self.v[L])  as usize] = self.acc;
-        if self.v[L] == 0xFF {
-            if self.v[H] == 0xFF {
-                self.v[H] = 0u8;
-            } else {
-                self.v[H] += 1u8;
-            }
-            self.v[L] = 0u8;
-        } else {
-            self.v[L] += 1u8;
-        }
-    }
-
-    fn ld_hld_a(&mut self, mem: &mutMemory) {
-        mem.wram[((self.v[H] as u16) << 8 + self.v[L])  as usize] = self.acc;
-        if self.v[L] == 0u8 {
-            if self.v[H] == 0u8 {
-                self.v[H] = 0xFF;
-            } else {
-                self.v[H] -= 1u8;
-            }
-            self.v[L] = 0xFF;
-        } else {
-            self.v[L] -= 1u8;
-        }
+    fn ldh_a_c(&mut self, mem: &mut Memory) {
+        self.acc = mem.wram[(0xFF00 + self.c as u16) as usize];
     }
 
     fn ld_sp_n16(&mut self, n16: u16) {
         self.sp = n16;
     }
 
-    fn ld_n16_sp(&mut self, n16: u16, mem: &mutMemory) {
-        let little:u8 = self.sp & 0xFF;
-        let big:u8 = (self.sp >> 8) & 0xFF;
-        mem.wram[n16 as usize] = little;
-        mem.wram[(n16 + 1u16) as usize] = big;
+    fn ld_n16_sp(&mut self, n16: u16, mem: &mut Memory) {
+        mem.wram[n16 as usize] = self.get_low(self.sp);
+        mem.wram[(n16 + 1u16) as usize] = self.get_high(self.sp);
     }
 
-    fn ld_hl_sp_e8(&mut self, e8:u8, mem: &mutMemory) {
-        let offset:i8 = e8 as i8;
-        let result:u16 = self.sp.wrapping_add_signed(offset as i16);
-        self.half_carry = (self.sp & 0x0F) + (e8 & 0x0F) > 0x0F
-        self.carry = (self.sp & 0x00FF) + e8 > 0x00FF; 
+    fn ld_hl_sp_e8(&mut self, e8:i8, mem: &mut Memory) {
+        let offset:u8 = e8.cast_unsigned();
+        let result:u16 = self.sp. + offset;
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(self.sp, offset));
+        self.set_flags_on_cond(FLAG_C, results > 0x0F);
+        self.clear_flags(FLAG_N | FLAG_Z);
     }
 
     fn ld_sp_hl(&mut self) {
-        self.sp = ((self.v[H] as u16) << 8) | (self.v[L] as u16);
+        self.sp = self.get_hl();
     }
 
     fn nop(&mut self) {
     }
 
     fn or_a_r8(&mut self, r8: u8) {
-        self.acc = r8 | acc;
-        self.zero_flag = self.acc == 0u8;
+        self.acc |= self.get_r8(r8);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
     }
 
     fn or_a_hl(&mut self, mem: &mut Memory) {
-        let addr: u16 = ((self.v[H] as u16) << 8) | (self.v[L] as u16);
-        self.acc |= mem.wram[addr as usize];
-        self.zero_flag = self.acc == 0u8;
+        self.acc |= mem.wram[self.get_hl() as usize];
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
     }
 
     fn or_a_n8(&mut self, n8: u8) {
         self.acc |= n8;
-        self.zero_flag = self.acc == 0u8;
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
     }
 
     /* 
@@ -765,28 +716,31 @@ impl CPU {
      *  in one of the following ways: [B,C] [D, E] [L, H];
      */
     fn pop_r16(&mut self, r16: u16, mem: &mut Memory) {
-        let low_byte: u8 = mem.wram[self.sp as usize];
-        self.sp++;
-        let high_byte: u8 = mem.wram[self.sp as usize];
-        self.sp++;
+        let low_byte: u8 = mem.wram[self.sp++ as usize];
+        let high_byte: u8 = mem.wram[self.sp++ as usize];
 
-        self.set_r16(r16, high_byte, low_byte)
+        self.set_r16(r16, (high_byte as u16) << 8 | low_byte as u16);
     }
 
-    fn push_af(&mut self) {
-
+    fn push_af(&mut self, mem: &mut Memory) {
+        mem.wram[--self.sp as usize] = self.acc;
+        mem.wram[--self.sp as usize] = self.f;
     }
 
-    fn push_r16(&mut self, r16: u16) {
-        
+    fn push_r16(&mut self, r16: u16, mem: &mut Memory) {
+        let value: u16 = self.get_r16(r16);
+        mem.wram[--self.sp as usize] = self.get_high(value);
+        mem.wram[--self.sp as usize] = self.get_low(value);
     }
 
-    fn res_u3_r8(&mut self, r8: u8) {
-
+    fn res_u3_r8(&mut self, bit: u8, r8: u8) {
+        let value: u8 = self.get_r8(r8) & !(1u8 << bit);
+        self.set_r8(r8, value);
     }
 
-    fn res_u3_hl(&mut self) {
-        
+    fn res_u3_hl(&mut self, bit: u8, mem: &mut Memory) {
+        let value: u8 = mem.wram[self.get_hl() as usize] & !(1u8 << bit);
+        self.set_r8(r8, value);
     }
 
 }
