@@ -185,7 +185,7 @@ impl CPU {
     #[inline]
     fn set_flags(&mut self, flags: u8) {
         debug_assert!(flags & !FLAG_MASK == 0, "Invalid bits used in flags: {flags:#04x}");
-        self.f |= flags;
+        self.f |= flags & 0xF0;
     }
 
     #[inline]
@@ -308,7 +308,7 @@ impl CPU {
     //          DIFFERENT TYPES OF OPCODES
     // ===========================================
 
-    pub fn misc_control(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn misc_control(&mut self, instruction: u8, mem: &mut Memory) {
         match instruction {
             0u8 => println!("NOP instruction [NEEDS IMPLEMENTING]"),
             0o20u8 => println!("STOP instruction - CPU low power mode [NEEDS IMPLEMENTING]"),
@@ -321,22 +321,22 @@ impl CPU {
         
     }
 
-    pub fn jump_calls(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn jump_calls(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
-    pub fn load_8bit(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn load_8bit(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
-    pub fn load_16bit(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn load_16bit(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
-    pub fn alu_8bit(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn alu_8bit(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
-    pub fn alu_16bit(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn alu_16bit(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
-    pub fn bit_inst(&mut self, instruction: u8, mem: &mutMemory) {
+    pub fn bit_inst(&mut self, instruction: u8, mem: &mut Memory) {
 
     }
 
@@ -377,21 +377,15 @@ impl CPU {
     
     /* Double Check */
     fn jr_n16(&mut self, n16: u16) {
-        if (n16 % 0x100) == 0 {
-            self.pc += (n16 % 0x100) as u16;
-        } else {
-            self.pc -= (n16 % 0x100) as u16;
-        }
+        let offset: i8 = n16 - self.pc;
+        self.pc = self.pc.wrapping_add(offset as i16 as u16);
     }
 
     /* Double Check */
     fn jr_cc_n16(&mut self, cc: bool, n16: u16) {
         if cc {
-            if (n16 % 0x100) == 0 {
-                self.pc += (n16 % 0x100) as u16;
-            } else {
-                self.pc -= (n16 % 0x100) as u16;
-            }
+            let offset: i8 = n16 - self.pc;
+            self.pc = self.pc.wrapping_add(offset as i16 as u16);
         }
     }
 
@@ -399,7 +393,7 @@ impl CPU {
 
     fn adc_a_r8(&mut self, r8: u8) {
         let r: u8   = self.get_r8(r8);
-        let aux: u8 = self.acc + self.get_flag(FLAG_H);
+        let aux: u8 = self.acc + self.get_flag(FLAG_C);
         let sum:u16 = r as u16 + aux as u16;
 
         self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, aux))
@@ -409,7 +403,7 @@ impl CPU {
         self.acc = (sum & 0xFF) as u8;
     }
 
-    fn adc_a_hl(&mut self, mem: &mutMemory) {
+    fn adc_a_hl(&mut self, mem: &mut Memory) {
         let hlm: u8 = mem.wram[self.get_hl() as usize];
         let aux: u8 = self.acc + self.get_flag(FLAG_C);
         let sum:u16 = aux as u16 + hlm as u16;
@@ -422,7 +416,7 @@ impl CPU {
     }
 
     fn adc_a_n8(&mut self, n8: u8) {
-        let aux: u8 = self.acc + self.get_flag(FLAG_H);
+        let aux: u8 = self.acc + self.get_flag(FLAG_C);
         let sum:u16 = n8 as u16 + aux as u16;
 
         self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(n8, aux))
@@ -443,7 +437,7 @@ impl CPU {
         self.acc = (sum & 0xFF) as u8;
     }
 
-    fn add_a_hl(&mut self, mem: &mutMemory) {
+    fn add_a_hl(&mut self, mem: &mut Memory) {
         let hlm: u8 = mem.wram[self.get_hl() as usize];
         let sum:u16 = self.acc as u16 + hlm as u16;
         
@@ -468,53 +462,62 @@ impl CPU {
         let aux: i16 = i16::from(self.sp) + e8 as i16;
         let sum: u16 = aux.cast_unsigned();
 
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(e8.cast_unsigned(), self.acc))
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(e8.cast_unsigned(), self.get_low(self.sp)));
         self.set_flags_on_cond(FLAG_C, sum > 0xFF);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
-        self.clear_flags(FLAG_N | FLAG_Z);
-        self.sp = (sum & 0xFF) as u8;
+        self.clear_flags(FLAG_N);
+        self.sp = sum;
     }
 
     fn and_a_r8(&mut self, r8: u8) {
         self.acc = self.acc & self.get_r8(r8);
         self.set_flags(FLAG_H);
-        self.clear_flags(FLAG_Z | FLAG_N | FLAG_C);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0);
+        self.clear_flags(FLAG_N | FLAG_C);
     }
 
     fn and_a_n8(&mut self, n8: u8) {
         self.acc = self.acc & n8;
         self.set_flags(FLAG_H);
-        self.clear_flags(FLAG_Z | FLAG_N | FLAG_C);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0);
+        self.clear_flags(FLAG_N | FLAG_C);
+    }
+
+    fn and_a_hl(&mut self, mem: &mut Memory) {
+        self.acc &= mem.wram[self.get_hl() as usize];
+        self.set_flags(FLAG_H);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0);
+        self.clear_flags(FLAG_N | FLAG_C);
     }
 
     fn dec_r8(&mut self, r8: u8) {
         let r: u8 = self.get_r8(r8);
-        set_r8(--r);
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, 1u8));
+        self.set_r8(r - 1u8);
+        self.set_flags_on_cond(FLAG_H, r & 0x0F == 0);
         self.set_flags_on_cond(FLAG_Z, r == 0);
         self.set_flags(FLAG_N);
     }
 
-    fn dec_hl(&mut self, mem: &mutMemory) {
-        let hl: u8 = mem.wram[self.get_hl() as usize];
-        self.set_hl(--hl)
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hl, 1u8));
-        self.set_flags_on_cond(FLAG_Z, hl == 0);
+    fn dec_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        self.set_hl(hlm - 1u8);
+        self.set_flags_on_cond(FLAG_H, hlm & 0x0F == 0);
+        self.set_flags_on_cond(FLAG_Z, hlm == 0);
         self.set_flags(FLAG_N);
     }
 
     fn inc_r8(&mut self, r: u8) {
         let r: u8 = self.get_r8(r8);
-        set_r8(r+1u8);
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, 1u8));
+        self.set_r8(r+1u8);
+        self.set_flags_on_cond(FLAG_H, r & 0x0F == 0x0F);
         self.set_flags_on_cond(FLAG_Z, r == 0);
         self.clear_flags(FLAG_N);
     }
 
-    fn inc_hl(&mut self, mem: &mutMemory) {
-        let hl: u8 = mem.wram[self.get_hl() as usize];
-        set_r8(hl+1u8);
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hl, 1u8));
+    fn inc_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        self.set_r8(hlm+1u8);
+        self.set_flags_on_cond(FLAG_H, hlm & 0x0F == 0x0F);
         self.set_flags_on_cond(FLAG_Z, r == 0);
         self.clear_flags(FLAG_N);
     }
@@ -536,21 +539,10 @@ impl CPU {
         let hl: u16 = self.get_hl();
         let sum: u32 = self.sp as u32 + hl as u32;
         self.clear_flags(FLAG_N);
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit11_u16(hl, this.sp));
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit11_u16(hl, self.sp));
         self.set_flags_on_cond(FLAG_C, sum > 0xFFFF);
         self.set_hl((sum & 0xFFFF) as u16);
     }
-
-    fn and_a_hl(&mut self, mem: &mutMemory) {
-        self.acc &= mem.wram[self.get_hl() as usize];
-        self.zero_flag = false;
-        self.n_flag = false;
-        self.half_carry = true;
-        self.carry = false;
-        self.clear_flags(FLAG_Z | FLAG_N | FLAG_C);
-        self.set_flags(FLAG_H);
-    }
-    // There are missing instructions between these two
 
     fn dec_r16(&mut self, r16: u8) {
         self.set_r16(r16, self.get_r16(r16) - 1u16);
@@ -597,25 +589,25 @@ impl CPU {
     }
 
     fn ld_a_hld(&mut self, mem: &mut Memory) {
-        let hl: u8 = self.get_hl();
+        let hl: u16 = self.get_hl();
         self.acc = mem.wram[hl as usize];
         self.set_hl(hl - 1u8);
     }
 
     fn ld_a_hli(&mut self, mem: &mut Memory) {
-        let hl: u8 = self.get_hl();
+        let hl: u16 = self.get_hl();
         self.acc = mem.wram[hl as usize];
         self.set_hl(hl + 1u8);
     }
 
     fn ld_hli_a(&mut self, mem: &mut Memory) {
-        let hl: u8 = self.get_hl();
+        let hl: u16 = self.get_hl();
         mem.wram[hl as usize] = self.acc;
         self.set_hl(hl + 1u8);
     }
 
     fn ld_hld_a(&mut self, mem: &mut Memory) {
-        let hl: u8 = self.get_hl();
+        let hl: u16 = self.get_hl();
         mem.wram[hl as usize] = self.acc;
         self.set_hl(hl - 1u8);
     }
@@ -673,6 +665,7 @@ impl CPU {
         self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(self.sp, offset));
         self.set_flags_on_cond(FLAG_C, results > 0x0F);
         self.clear_flags(FLAG_N | FLAG_Z);
+        self.set_hl(result);
     }
 
     fn ld_sp_hl(&mut self) {
@@ -685,16 +678,19 @@ impl CPU {
     fn or_a_r8(&mut self, r8: u8) {
         self.acc |= self.get_r8(r8);
         self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
     }
 
     fn or_a_hl(&mut self, mem: &mut Memory) {
         self.acc |= mem.wram[self.get_hl() as usize];
         self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
     }
 
     fn or_a_n8(&mut self, n8: u8) {
         self.acc |= n8;
         self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
     }
 
     /* 
@@ -740,7 +736,7 @@ impl CPU {
 
     fn res_u3_hl(&mut self, bit: u8, mem: &mut Memory) {
         let value: u8 = mem.wram[self.get_hl() as usize] & !(1u8 << bit);
-        self.set_r8(r8, value);
+        mem.wram[self.get_hl() as usize] = value;
     }
 
 }
