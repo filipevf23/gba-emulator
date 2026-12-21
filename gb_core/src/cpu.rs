@@ -1,5 +1,11 @@
 
 
+const FLAG_Z:    u8 = 1 << 7;   /* Zero */
+const FLAG_N:    u8 = 1 << 6;   /*  */
+const FLAG_H:    u8 = 1 << 5;
+const FLAG_C:    u8 = 1 << 4;
+const FLAG_MASK: u8 = 0xF0;
+
 enum R8  = {
     B = 0, 
     C = 1, 
@@ -71,20 +77,11 @@ impl TryFrom<u8> for R16Stk {
     }
 }
 
-const FLAG_Z:    u8 = 1 << 7;
-const FLAG_N:    u8 = 1 << 6;
-const FLAG_H:    u8 = 1 << 5;
-const FLAG_C:    u8 = 1 << 4;
-const FLAG_MASK: u8 = 0xF0;
 
 pub struct CPU {
     i: u16,             // address bus
     acc: u8,            // accumulator  A
-    f:u8,               // flag register: [Z, N, H, C, 0, 0, 0, 0]
-    zero_flag: bool,     
-    n_flag: bool,       // subtraction-flag
-    half_carry: bool,   
-    carry: bool,            
+    f:u8,               // flag register: [Z, N, H, C, 0, 0, 0, 0]         
     pc: u16,            // program counter
     sp: u16,            // stack pointer
     b: u8,
@@ -103,13 +100,15 @@ impl CPU {
         Self {
             i: 0u16,
             acc: 0u8, 
-            zero_flag: false,
-            n_flag: false,
-            half_carry: false,
-            carry: false, 
+            f: 0u8, 
             pc: 0u16,
             sp: 0u16,
-            v: [0u8; 6],
+            b: 0u8,
+            c: 0u8,
+            d: 0u8,
+            e: 0u8,
+            l: 0u8,
+            h: 0u8,
             prefix: false,
             ime: true,
             ime_el_delay: false,
@@ -153,9 +152,13 @@ impl CPU {
 
     }
 
-    // ===========================================
-    //                   UTILS
-    // ===========================================
+
+    /**********************************************
+     *                                            *
+     *              HELPER FUNCTIONS              *
+     *                                            *
+     **********************************************/
+
 
     #[inline]
     fn get_high(value: u16) -> u8 {
@@ -178,7 +181,7 @@ impl CPU {
     }
 
     #[inline]
-    fn overflow_bit11_u16(a: u16, b: u16) {
+    fn overflow_bit11_u16(a: u16, b: u16) -> bool {
         return (a & 0x0FFF) + (b & 0x0FFF) > 0x0FFF;
     }
 
@@ -191,9 +194,9 @@ impl CPU {
     #[inline]
     fn set_flags_on_cond(&mut self, flags:u8, cond: bool) {
         if cond {
-            set_flags(flags);
+            self.set_flags(flags);
         } else {
-            clear_flags(flags);
+            self.clear_flags(flags);
         }
     }
 
@@ -205,7 +208,7 @@ impl CPU {
 
     #[inline]
     fn get_flag(&mut self, flag: u8) -> u8 {
-        debug_assert!(flag & !FLAG_MASK == 0, "Invalid bits used in flags: {flags:#04x}");
+        debug_assert!(flag & !FLAG_MASK == 0, "Invalid bits used in flags: {flag:#04x}");
         if self.f & flag != 0 {
             return 1u8;
         }
@@ -268,7 +271,7 @@ impl CPU {
 
     #[inline]
     fn get_bc(&mut self) -> u16 {
-        return (self.b as u16) << 8 | self.c as u8;
+        return ((self.b as u16) << 8) | (self.c as u16);
     }
 
     #[inline]
@@ -279,7 +282,7 @@ impl CPU {
 
     #[inline]
     fn get_de(&mut self) -> u16 {
-        return (self.d as u16) << 8 | self.e as u8;
+        return ((self.d as u16) << 8) | (self.e as u16);
     }
 
     #[inline]
@@ -290,7 +293,7 @@ impl CPU {
 
     #[inline]
     fn get_hl(&mut self) -> u16 {
-        return (self.h as u16) << 8 | self.l as u8;
+        return ((self.h as u16) << 8) | (self.l as u16);
     }
 
     #[inline]
@@ -304,9 +307,13 @@ impl CPU {
         return mem.wram[self.get_hl() as usize];
     }
 
-    // ===========================================
-    //          DIFFERENT TYPES OF OPCODES
-    // ===========================================
+
+    /**********************************************
+     *                                            *
+     *         DIFFERENT TYPES OF OPCODES         *
+     *                                            *
+     **********************************************/
+
 
     pub fn misc_control(&mut self, instruction: u8, mem: &mut Memory) {
         match instruction {
@@ -340,11 +347,17 @@ impl CPU {
 
     }
 
-    // ===========================================
-    // SPECIFIC OPCODE FUNCTIONS
-    // ===========================================
 
-    /* Misc & Control */
+    /**********************************************
+     *                                            *
+     *         SPECIFIC OPCODE FUNCTIONS          *
+     *                                            *
+     **********************************************/
+
+
+    /*******************
+     * Misc & Controls *
+     *******************/
 
     fn di(&mut self) {
         self.ime = false;
@@ -355,11 +368,51 @@ impl CPU {
         self.ime_el_delay = true;
     }
 
+    /* Study this Instruction */
     fn halt(&mut self) {
-        println!("line 291, function halt: Must be implemented!");
+        println!("function HALT: Must be implemented!");
     }
 
-    /* Jump & Calls */
+    fn nop(&mut self) {
+    }
+
+    /* Study this Instruction */
+    fn stop(&mut self) {
+        println!("function STOP: Must be implemented!");
+    }
+
+    /* Study this Instruction */
+    fn daa(&mut self) {
+        println!("function DAA: Must be implemented!");
+    }
+
+    /**************
+     * Jump Calls *
+     **************/
+
+    fn call_n16(&mut self, n16: u16, mem: &mut Memory) {
+        let return_addr: u16 = self.pc;
+        /* add to stack */
+        self.sp = self.sp.wrapping_sub(1);
+        mem.wram[self.sp as usize] = self.get_high(return_addr);
+        self.sp = self.sp.wrapping_sub(1);
+        mem.wram[self.sp as usize] = self.get_low(return_addr);
+
+        self.pc = n16;
+    }
+
+    fn call_cc_n16(&mut self, n16: u16, cc: bool, mem: &mut Memory) {
+        if cc {
+            let return_addr: u16 = self.pc;
+            /* add to stack */
+            self.sp = self.sp.wrapping_sub(1);
+            mem.wram[self.sp as usize] = self.get_high(return_addr);
+            self.sp = self.sp.wrapping_sub(1);
+            mem.wram[self.sp as usize] = self.get_low(return_addr);
+
+            self.pc = n16;
+        }
+    }
 
     fn jp_n16(&mut self, n16: u16) {
         self.pc = n16;
@@ -375,62 +428,112 @@ impl CPU {
         self.pc = self.get_hl();
     }
     
-    /* Double Check */
-    fn jr_n16(&mut self, n16: u16) {
-        let offset: i8 = n16 - self.pc;
-        self.pc = self.pc.wrapping_add(offset as i16 as u16);
+    fn jr_n16(&mut self, mem: &mut Memory) {
+        let e8: i8 = mem.wram[self.pc as usize] as i8;
+        self.pc = self.pc.wrapping_add(1);
+        self.pc = self.pc.wrapping_add(e8 as i16 as u16);
     }
 
-    /* Double Check */
-    fn jr_cc_n16(&mut self, cc: bool, n16: u16) {
+    fn jr_cc_n16(&mut self, cc: bool, mem: &mut Memory) {
         if cc {
-            let offset: i8 = n16 - self.pc;
-            self.pc = self.pc.wrapping_add(offset as i16 as u16);
+            let e8: i8 = mem.wram[self.pc as usize] as i8;
+            self.pc = self.pc.wrapping_add(1);
+            self.pc = self.pc.wrapping_add(e8 as i16 as u16);
         }
     }
 
-    /* ALU - 8 bit */
+    fn ret(&mut self, mem: &mut Memory) {
+        let low_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1);
+        let high_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1);
+        self.pc = ((high_byte as u16) << 8) | (low_byte as u16);
+    }
+
+    fn ret_cc(&mut self, cc: bool, mem: &mut Memory) {
+        if cc {
+            let low_byte: u8 = mem.wram[self.sp as usize];
+            self.sp = self.sp.wrapping_add(1);
+            let high_byte: u8 = mem.wram[self.sp as usize];
+            self.sp = self.sp.wrapping_add(1);
+            self.pc = ((high_byte as u16) << 8) | (low_byte as u16);
+        }
+    }
+
+    fn reti(&mut self, mem: &mut Memory) {
+        /* EI */
+        self.ime_el_delay = true;
+        /* RET */
+        let low_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1);
+        let high_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1);
+        self.pc = ((high_byte as u16) << 8) | (low_byte as u16);
+    }
+
+    /**
+     *  This is a shorter and faster equivalent to CALL for suitable values of vec.
+     *  Its possible values: (0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, and 0x38).
+     *  (- from: rgbds.gbdev.io)
+     */
+    fn rst_vec(&mut self, vec: u8, mem: &mut Memory) {
+        let return_addr: u16 = self.pc;
+        /* add to stack */
+        self.sp = self.sp.wrapping_sub(1);
+        mem.wram[self.sp as usize] = self.get_high(return_addr);
+        self.sp = self.sp.wrapping_sub(1);
+        mem.wram[self.sp as usize] = self.get_low(return_addr);
+
+        self.pc = vec as u16;
+    }
+
+    /***************
+     * ALU - 8 bit *
+     ***************/
 
     fn adc_a_r8(&mut self, r8: u8) {
-        let r: u8   = self.get_r8(r8);
-        let aux: u8 = self.acc + self.get_flag(FLAG_C);
-        let sum:u16 = r as u16 + aux as u16;
+        let r: u8            = self.get_r8(r8);
+        let carry: u8        = self.get_flag(FLAG_C);
+        let (aux, overflow1) = self.acc.overflowing_add(carry);
+        let (sum, overflow2) = r.overflowing_add(aux);
 
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, aux))
-        self.set_flags_on_cond(FLAG_C, sum > 0xFF);
+        self.set_flags_on_cond(FLAG_H, (r & 0x0F) + (self.acc & 0x0F) + carry > 0x0F);
+        self.set_flags_on_cond(FLAG_C, overflow1 || overflow2);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
-        self.acc = (sum & 0xFF) as u8;
+        self.acc = sum;
     }
 
     fn adc_a_hl(&mut self, mem: &mut Memory) {
-        let hlm: u8 = mem.wram[self.get_hl() as usize];
-        let aux: u8 = self.acc + self.get_flag(FLAG_C);
-        let sum:u16 = aux as u16 + hlm as u16;
+        let hlm: u8          = mem.wram[self.get_hl() as usize];
+        let carry: u8        = self.get_flag(FLAG_C);
+        let (aux, overflow1) = self.acc.overflowing_add(carry);
+        let (sum, overflow2) = hlm.overflowing_add(aux);
         
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hlm, aux))
-        self.set_flags_on_cond(FLAG_C, sum > 0xFF);
+        self.set_flags_on_cond(FLAG_H, (hlm & 0x0F) + (self.acc & 0x0F) + carry > 0x0F);
+        self.set_flags_on_cond(FLAG_C, overflow1 || overflow2);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
-        self.acc = (sum & 0xFF) as u8;
+        self.acc = sum;
     }
 
     fn adc_a_n8(&mut self, n8: u8) {
-        let aux: u8 = self.acc + self.get_flag(FLAG_C);
-        let sum:u16 = n8 as u16 + aux as u16;
+        let carry: u8        = self.get_flag(FLAG_C);
+        let (aux, overflow1) = self.acc.overflowing_add(carry);
+        let (sum, overflow2) = n8.overflowing_add(aux);
 
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(n8, aux))
-        self.set_flags_on_cond(FLAG_C, sum > 0xFF);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) + (n8 & 0x0F) + carry > 0x0F);
+        self.set_flags_on_cond(FLAG_C, overflow1 || overflow2);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
-        self.acc = (sum & 0xFF) as u8;
+        self.acc = sum;
     }
 
     fn add_a_r8(&mut self, r8: u8) {
-        let r: u8   = self.get_r8(r8);
-        let sum:u16 = r as u16 + self.acc as u16;
+        let r: u8    = self.get_r8(r8);
+        let sum: u16 = r as u16 + self.acc as u16;
 
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, self.acc))
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(r, self.acc));
         self.set_flags_on_cond(FLAG_C, sum > 0xFF);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
@@ -441,7 +544,7 @@ impl CPU {
         let hlm: u8 = mem.wram[self.get_hl() as usize];
         let sum:u16 = self.acc as u16 + hlm as u16;
         
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hlm, self.acc))
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hlm, self.acc));
         self.set_flags_on_cond(FLAG_C, sum > 0xFF);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
@@ -451,7 +554,7 @@ impl CPU {
     fn add_a_n8(&mut self, n8: u8) {
         let sum:u16 = n8 as u16 + self.acc as u16;
 
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(n8, self.acc))
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(n8, self.acc));
         self.set_flags_on_cond(FLAG_C, sum > 0xFF);
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
@@ -459,14 +562,98 @@ impl CPU {
     }
 
     fn add_sp_e8(&mut self, e8: i8) {
-        let aux: i16 = i16::from(self.sp) + e8 as i16;
+        let aux: i16 = self.sp.wrapping_add(e8 as u8 as u16) as i16;
         let sum: u16 = aux.cast_unsigned();
 
         self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(e8.cast_unsigned(), self.get_low(self.sp)));
-        self.set_flags_on_cond(FLAG_C, sum > 0xFF);
-        self.set_flags_on_cond(FLAG_Z, sum == 0);
-        self.clear_flags(FLAG_N);
+        self.set_flags_on_cond(FLAG_C, self.overflow_bit7_u16(self.sp, e8 as u8 as u16));
+        self.clear_flags(FLAG_N | FLAG_Z);
         self.sp = sum;
+    }
+
+    fn cp_a_r8(&mut self, r8: u8) {
+        let r: u8      = self.get_r8(r8);
+        let result: u8 = self.acc.wrapping_sub(r);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (r & 0x0F));
+        self.set_flags_on_cond(FLAG_C, r > self.acc);
+        self.set_flags(FLAG_N);
+    }
+
+    fn cp_a_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8    = mem.wram[self.get_hl() as usize];
+        let result: u8 = self.acc.wrapping_sub(hlm);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (hlm & 0x0F));
+        self.set_flags_on_cond(FLAG_C, hlm > self.acc);
+        self.set_flags(FLAG_N);
+    }
+
+    fn cp_a_n8(&mut self, n8: u8) {
+        let result: u8 = self.acc.wrapping_sub(n8);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (n8 & 0x0F));
+        self.set_flags_on_cond(FLAG_C, n8 > self.acc);
+        self.set_flags(FLAG_N);
+    }
+
+    fn sbc_a_r8(&mut self, r8: u8) {
+        let aux: u8    = self.get_r8(r8).wrapping_add(self.get_flag(FLAG_C));
+        let result: u8 = self.acc.wrapping_sub(aux);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (aux & 0x0F));
+        self.set_flags_on_cond(FLAG_C, aux > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
+    }
+
+    fn sbc_a_hl(&mut self, mem: &mut Memory) {
+        let aux: u8    = mem.wram[self.get_hl() as usize].wrapping_add(self.get_flag(FLAG_C));
+        let result: u8 = self.acc.wrapping_sub(aux);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (aux & 0x0F));
+        self.set_flags_on_cond(FLAG_C, aux > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
+    }
+
+    fn sbc_a_n8(&mut self, n8: u8) {
+        let aux: u8    = n8.wrapping_add(self.get_flag(FLAG_C));
+        let result: u8 = self.acc.wrapping_sub(aux);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (aux & 0x0F));
+        self.set_flags_on_cond(FLAG_C, aux > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
+    }
+
+    fn sub_a_r8(&mut self, r8: u8) {
+        let r: u8      = self.get_r8(r8);
+        let result: u8 = self.acc.wrapping_sub(r);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (r & 0x0F));
+        self.set_flags_on_cond(FLAG_C, r > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
+    }
+
+    fn sub_a_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8    = mem.wram[self.get_hl() as usize];
+        let result: u8 = self.acc.wrapping_sub(hlm);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (hlm & 0x0F));
+        self.set_flags_on_cond(FLAG_C, hlm > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
+    }
+
+    fn sub_a_n8(&mut self, n8: u8) {
+        let result: u8 = self.acc.wrapping_sub(n8);
+        self.set_flags_on_cond(FLAG_Z, result == 0);
+        self.set_flags_on_cond(FLAG_H, (self.acc & 0x0F) < (n8 & 0x0F));
+        self.set_flags_on_cond(FLAG_C, n8 > self.acc);
+        self.set_flags(FLAG_N);
+        self.acc = result;
     }
 
     fn and_a_r8(&mut self, r8: u8) {
@@ -492,37 +679,280 @@ impl CPU {
 
     fn dec_r8(&mut self, r8: u8) {
         let r: u8 = self.get_r8(r8);
-        self.set_r8(r - 1u8);
+        self.set_r8(r8, r.wrapping_sub(1u8));
         self.set_flags_on_cond(FLAG_H, r & 0x0F == 0);
-        self.set_flags_on_cond(FLAG_Z, r == 0);
+        self.set_flags_on_cond(FLAG_Z, self.get_r8(r8) == 0);
         self.set_flags(FLAG_N);
     }
 
     fn dec_hl(&mut self, mem: &mut Memory) {
         let hlm: u8 = mem.wram[self.get_hl() as usize];
-        self.set_hl(hlm - 1u8);
+        mem.wram[self.get_hl() as usize] = hlm.wrapping_sub(1u8);
         self.set_flags_on_cond(FLAG_H, hlm & 0x0F == 0);
-        self.set_flags_on_cond(FLAG_Z, hlm == 0);
+        self.set_flags_on_cond(FLAG_Z, mem.wram[self.get_hl() as usize] == 0);
         self.set_flags(FLAG_N);
     }
 
-    fn inc_r8(&mut self, r: u8) {
+    fn inc_r8(&mut self, r8: u8) {
         let r: u8 = self.get_r8(r8);
-        self.set_r8(r+1u8);
+        self.set_r8(r8, r.wrapping_add(1u8));
         self.set_flags_on_cond(FLAG_H, r & 0x0F == 0x0F);
-        self.set_flags_on_cond(FLAG_Z, r == 0);
+        self.set_flags_on_cond(FLAG_Z, self.get_r8(r8) == 0);
         self.clear_flags(FLAG_N);
     }
 
     fn inc_hl(&mut self, mem: &mut Memory) {
         let hlm: u8 = mem.wram[self.get_hl() as usize];
-        self.set_r8(hlm+1u8);
-        self.set_flags_on_cond(FLAG_H, hlm & 0x0F == 0x0F);
-        self.set_flags_on_cond(FLAG_Z, r == 0);
+        mem.wram[self.get_hl() as usize] = hlm.wrapping_add(1u8);
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(hlm, 1u8));
+        self.set_flags_on_cond(FLAG_Z, mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N);
+    }
+    
+    fn cpl(&mut self) {
+        self.acc = !self.acc;
+        self.set_flags(FLAG_N | FLAG_H);
+    }
+
+    fn or_a_r8(&mut self, r8: u8) {
+        self.acc |= self.get_r8(r8);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn or_a_hl(&mut self, mem: &mut Memory) {
+        self.acc |= mem.wram[self.get_hl() as usize];
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn or_a_n8(&mut self, n8: u8) {
+        self.acc |= n8;
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn xor_a_r8(&mut self, r8: u8) {
+        self.acc ^= self.get_r8(r8);
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn xor_a_hl(&mut self, mem: &mut Memory) {
+        self.acc ^= mem.wram[self.get_hl() as usize];
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn xor_a_n8(&mut self, n8: u8) {
+        self.acc ^= n8;
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
+        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
+    }
+
+    fn bit_u3_r8(&mut self, u3: u8, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_flags_on_cond(FLAG_Z, r & (1u8 << u3) == 0);
+        self.set_flags(FLAG_H);
         self.clear_flags(FLAG_N);
     }
 
-    /* ALU - 16 bit */
+    fn bit_u3_hl(&mut self, u3: u8, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        self.set_flags_on_cond(FLAG_Z, hlm & (1u8 << u3) == 0);
+        self.set_flags(FLAG_H);
+        self.clear_flags(FLAG_N);
+    }
+
+    fn res_u3_r8(&mut self, bit: u8, r8: u8) {
+        let value: u8 = self.get_r8(r8) & !(1u8 << bit);
+        self.set_r8(r8, value);
+    }
+
+    fn res_u3_hl(&mut self, bit: u8, mem: &mut Memory) {
+        let value: u8 = mem.wram[self.get_hl() as usize] & !(1u8 << bit);
+        mem.wram[self.get_hl() as usize] = value;
+    }
+
+    fn set_u3_r8(&mut self, u3: u8, r8: u8) {
+        self.set_r8(self.get_r8(r8) | (1u8 << u3));
+    }
+
+    fn set_u3_hl(&mut self, u3: u8, mem: &mut Memory) {
+        mem.wram[self.get_hl() as usize] |= (1u8 << u3);
+    }
+
+    fn ccf(&mut self) {
+        self.f ^= FLAG_C;
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn scf(&mut self) {
+        self.f |= FLAG_C;
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rl_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_r8(r8, ((r & 0x7F) << 1) + self.get_flag(FLAG_C));
+        self.set_flags_on_cond(FLAG_C , r & 0x80 != 0);
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rl_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        mem.wram[self.get_hl() as usize] = ((hlm & 0x7F) << 1) + self.get_flag(FLAG_C);
+        self.set_flags_on_cond(FLAG_C , hlm & 0x80 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rla(&mut self) {
+        let fc: u8 = self.get_flag(FLAG_C);
+        self.set_flags_on_cond(FLAG_C , self.acc & 0x80 != 0);
+        self.acc = ((self.acc & 0x7F) << 1) + fc;
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_Z);
+    }
+
+    fn rlc_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        let bit7: u8 = (r & 0x80) >> 7;
+        self.set_flags_on_cond(FLAG_C , bit7 != 0);
+        self.set_r8(r8, ((r & 0x7F) << 1) + (bit7 as u8));
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rlc_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        let bit7: u8 = (hlm & 0x80) >> 7;
+        mem.wram[self.get_hl() as usize] = ((hlm & 0x7F) << 1) + (bit7 as u8);
+        self.set_flags_on_cond(FLAG_C , bit7 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rlca(&mut self) {
+        let bit7: u8 = (self.acc & 0x80) >> 7;
+        self.acc = ((self.acc & 0x7F) << 1) + (bit7 as u8);
+        self.set_flags_on_cond(FLAG_C , bit7 != 0);
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_Z);
+    }
+
+    fn rr_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_r8(r8, ((r & 0xFE) >> 1) + (self.get_flag(FLAG_C) << 7));
+        self.set_flags_on_cond(FLAG_C , r & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rr_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        mem.wram[self.get_hl() as usize] = ((hlm & 0xFE) >> 1) + (self.get_flag(FLAG_C) << 7);
+        self.set_flags_on_cond(FLAG_C , hlm & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rra(&mut self) {
+        let fc: u8 = self.get_flag(FLAG_C);
+        self.set_flags_on_cond(FLAG_C , self.acc & 0x01 != 0);
+        self.acc = ((self.acc & 0xFE) >> 1) + (fc << 7);
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_Z);
+    }
+
+    fn rrc_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        let bit0: u8 = (r & 0x01) << 7;
+        self.set_flags_on_cond(FLAG_C , bit0 != 0);
+        self.set_r8(r8, ((r & 0xFE) >> 1) + (bit0 as u8));
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rrc_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        let bit0: u8 = (hlm & 0x01) << 7;
+        mem.wram[self.get_hl() as usize] = ((hlm & 0xFE) >> 1) + (bit0 as u8);
+        self.set_flags_on_cond(FLAG_C , bit0 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn rrca(&mut self) {
+        let bit0: u8 = (self.acc & 0x01) << 7;
+        self.acc = ((self.acc & 0xFE) >> 1) + (bit0 as u8);
+        self.set_flags_on_cond(FLAG_C , bit0 != 0);
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_Z);
+    }
+
+    fn sla_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_r8(r8, (r & 0x7F) << 1);
+        self.set_flags_on_cond(FLAG_C , r & 0x80 != 0);
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn sla_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        mem.wram[self.get_hl() as usize] = (hlm & 0x7F) << 1;
+        self.set_flags_on_cond(FLAG_C , hlm & 0x80 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn sra_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_r8(r8, ((r & 0xFE) >> 1) | (r & 0x80));
+        self.set_flags_on_cond(FLAG_C , r & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn sra_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        mem.wram[self.get_hl() as usize] = ((hlm & 0xFE) >> 1) | (hlm & 0x80);
+        self.set_flags_on_cond(FLAG_C , hlm & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn srl_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_r8(r8, (r & 0xFE) >> 1);
+        self.set_flags_on_cond(FLAG_C , r & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , self.get_r8(r8) == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn srl_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        mem.wram[self.get_hl() as usize] = (hlm & 0xFE) >> 1;
+        self.set_flags_on_cond(FLAG_C , hlm & 0x01 != 0);
+        self.set_flags_on_cond(FLAG_Z , mem.wram[self.get_hl() as usize] == 0);
+        self.clear_flags(FLAG_N | FLAG_H);
+    }
+
+    fn swap_r8(&mut self, r8: u8) {
+        let r: u8 = self.get_r8(r8);
+        self.set_flags_on_cond(FLAG_Z, r == 0);
+        self.set_r8(r8, ((r & 0x0F) << 4) | ((r & 0xF0) >> 4));
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_C);
+    }
+
+    fn swap_hl(&mut self, mem: &mut Memory) {
+        let hlm: u8 = mem.wram[self.get_hl() as usize];
+        self.set_flags_on_cond(FLAG_Z, hlm == 0);
+        mem.wram[self.get_hl() as usize] = ((hlm & 0x0F) << 4) | ((hlm & 0xF0) >> 4);
+        self.clear_flags(FLAG_N | FLAG_H | FLAG_C);
+    }
+
+    /****************
+     * ALU - 16 bit *
+     ****************/
 
     fn add_hl_r16(&mut self, r16: u8) {
         let hl: u16 = self.get_hl();
@@ -545,26 +975,25 @@ impl CPU {
     }
 
     fn dec_r16(&mut self, r16: u8) {
-        self.set_r16(r16, self.get_r16(r16) - 1u16);
+        self.set_r16(r16, self.get_r16(r16).wrapping_sub(1u16));
     }
 
     fn dec_sp(&mut self) {
-        self.sp -= 1u16;
+        self.sp = self.sp.wrapping_sub(1u16);
     }
 
-    fn inc_r16(&mut self, r16: u16) {
-        self.set_r16(r16, self.get_r16(r16) + 1u16);
+    fn inc_r16(&mut self, r16: u8) {
+        self.set_r16(r16, self.get_r16(r16).wrapping_add(1u16));
     }
 
     fn inc_sp(&mut self) {
-        if self.sp == 0xFFFF {
-            self.sp = 0u16;
-        } else {
-            self.sp += 1u16;
-        }
+        self.sp = self.sp.wrapping_add(1u16);
     }
 
-    /* Load - 8 bit */
+
+    /****************
+     * Load - 8 bit *
+     ****************/
 
     fn ld_r8_r8(&mut self, r_save: u8, r_copy: u8) {
         /*  Storing a register into itself is a no-op; however, some Game Boy emulators 
@@ -591,34 +1020,37 @@ impl CPU {
     fn ld_a_hld(&mut self, mem: &mut Memory) {
         let hl: u16 = self.get_hl();
         self.acc = mem.wram[hl as usize];
-        self.set_hl(hl - 1u8);
+        self.set_hl(hl.wrapping_sub(1u16));
     }
 
     fn ld_a_hli(&mut self, mem: &mut Memory) {
         let hl: u16 = self.get_hl();
         self.acc = mem.wram[hl as usize];
-        self.set_hl(hl + 1u8);
+        self.set_hl(hl.wrapping_add(1u16));
     }
 
     fn ld_hli_a(&mut self, mem: &mut Memory) {
         let hl: u16 = self.get_hl();
         mem.wram[hl as usize] = self.acc;
-        self.set_hl(hl + 1u8);
+        self.set_hl(hl.wrapping_add(1u16));
     }
 
     fn ld_hld_a(&mut self, mem: &mut Memory) {
         let hl: u16 = self.get_hl();
         mem.wram[hl as usize] = self.acc;
-        self.set_hl(hl - 1u8);
+        self.set_hl(hl.wrapping_sub(1u16));
     }
 
-    /* Load - 16 bit */
 
-    fn ld_r16_n16(&mut self, r16: u16, n16: u16) {
+    /*****************
+     * Load - 16 bit *
+     *****************/
+
+    fn ld_r16_n16(&mut self, r16: u8, n16: u16) {
         self.set_r16(r16, n16);
     }
 
-    fn ld_r16_a(&mut self, r16: u16, mem: &mut Memory) {
+    fn ld_r16_a(&mut self, r16: u8, mem: &mut Memory) {
         mem.wram[self.get_r16(r16) as usize] = self.acc;
     }
 
@@ -634,7 +1066,7 @@ impl CPU {
         mem.wram[(0xFF00 | self.c as u16) as usize] = self.acc;
     }
 
-    fn ld_a_r16(&mut self, r16: u16, mem: &mut Memory) {
+    fn ld_a_r16(&mut self, r16: u8, mem: &mut Memory) {
         self.acc = mem.wram[self.get_r16(r16) as usize];
     }
 
@@ -647,7 +1079,7 @@ impl CPU {
     }
 
     fn ldh_a_c(&mut self, mem: &mut Memory) {
-        self.acc = mem.wram[(0xFF00 + self.c as u16) as usize];
+        self.acc = mem.wram[(0xFF00.wrapping_add(self.c as u16)) as usize];
     }
 
     fn ld_sp_n16(&mut self, n16: u16) {
@@ -656,14 +1088,14 @@ impl CPU {
 
     fn ld_n16_sp(&mut self, n16: u16, mem: &mut Memory) {
         mem.wram[n16 as usize] = self.get_low(self.sp);
-        mem.wram[(n16 + 1u16) as usize] = self.get_high(self.sp);
+        mem.wram[(n16.wrapping_add(1u16)) as usize] = self.get_high(self.sp);
     }
 
-    fn ld_hl_sp_e8(&mut self, e8:i8, mem: &mut Memory) {
+    fn ld_hl_sp_e8(&mut self, e8:i8) {
         let offset:u8 = e8.cast_unsigned();
-        let result:u16 = self.sp. + offset;
-        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(self.sp, offset));
-        self.set_flags_on_cond(FLAG_C, results > 0x0F);
+        let result = self.sp.wrapping_add(offset as u16);
+        self.set_flags_on_cond(FLAG_H, self.overflow_bit3_u8(self.get_low(self.sp), offset));
+        self.set_flags_on_cond(FLAG_C, self.overflow_bit7_u16(self.sp, offset as u16));
         self.clear_flags(FLAG_N | FLAG_Z);
         self.set_hl(result);
     }
@@ -672,38 +1104,19 @@ impl CPU {
         self.sp = self.get_hl();
     }
 
-    fn nop(&mut self) {
-    }
-
-    fn or_a_r8(&mut self, r8: u8) {
-        self.acc |= self.get_r8(r8);
-        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
-        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
-    }
-
-    fn or_a_hl(&mut self, mem: &mut Memory) {
-        self.acc |= mem.wram[self.get_hl() as usize];
-        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
-        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
-    }
-
-    fn or_a_n8(&mut self, n8: u8) {
-        self.acc |= n8;
-        self.set_flags_on_cond(FLAG_Z, self.acc == 0u8);
-        self.clear_flags(FLAG_H | FLAG_C | FLAG_N);
-    }
-
     /* 
      *  Load 2 bytes from [SP] to 2 registers AF;
      */
     fn pop_af(&mut self, mem: &mut Memory) {
+        /* Zero F */
+        self.f &= FLAG_MASK;
         /* Set F */
         let low_byte: u8 = mem.wram[self.sp as usize];
         self.set_flags(low_byte & 0xF0);
-        self.sp++;
+        self.sp = self.sp.wrapping_add(1u16);
         /* Set A */
         let high_byte: u8 = mem.wram[self.sp as usize];
-        self.sp++;
+        self.sp = self.sp.wrapping_add(1u16);
         self.acc = high_byte;
     }
 
@@ -711,32 +1124,30 @@ impl CPU {
      *  Load 2 bytes from [SP] to 2 registers paired as [hbyte, lbyte] 
      *  in one of the following ways: [B,C] [D, E] [L, H];
      */
-    fn pop_r16(&mut self, r16: u16, mem: &mut Memory) {
-        let low_byte: u8 = mem.wram[self.sp++ as usize];
-        let high_byte: u8 = mem.wram[self.sp++ as usize];
+    fn pop_r16(&mut self, r16: u8, mem: &mut Memory) {
+        let low_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1u16);
+        let high_byte: u8 = mem.wram[self.sp as usize];
+        self.sp = self.sp.wrapping_add(1u16);
 
         self.set_r16(r16, (high_byte as u16) << 8 | low_byte as u16);
     }
 
     fn push_af(&mut self, mem: &mut Memory) {
-        mem.wram[--self.sp as usize] = self.acc;
-        mem.wram[--self.sp as usize] = self.f;
+        self.sp = self.sp.wrapping_sub(1u16);
+        mem.wram[self.sp as usize] = self.acc;
+        self.sp = self.sp.wrapping_sub(1u16);
+        mem.wram[self.sp as usize] = self.f;
     }
 
-    fn push_r16(&mut self, r16: u16, mem: &mut Memory) {
+    fn push_r16(&mut self, r16: u8, mem: &mut Memory) {
         let value: u16 = self.get_r16(r16);
-        mem.wram[--self.sp as usize] = self.get_high(value);
-        mem.wram[--self.sp as usize] = self.get_low(value);
+        self.sp = self.sp.wrapping_sub(1u16);
+        mem.wram[self.sp as usize] = self.get_high(value);
+        self.sp = self.sp.wrapping_sub(1u16);
+        mem.wram[self.sp as usize] = self.get_low(value);
     }
 
-    fn res_u3_r8(&mut self, bit: u8, r8: u8) {
-        let value: u8 = self.get_r8(r8) & !(1u8 << bit);
-        self.set_r8(r8, value);
-    }
-
-    fn res_u3_hl(&mut self, bit: u8, mem: &mut Memory) {
-        let value: u8 = mem.wram[self.get_hl() as usize] & !(1u8 << bit);
-        mem.wram[self.get_hl() as usize] = value;
-    }
+    
 
 }
