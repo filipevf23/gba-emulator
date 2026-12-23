@@ -431,7 +431,153 @@ impl CPU {
     }
 
     pub fn alu_8bit(&mut self, instruction: u8) {
-        println!("Do something with {instruction}");
+        match instruction {
+            // INC r8, DEC r8
+            0x04 => self.inc_r8(0),
+            0x05 => self.dec_r8(0),
+            0x0C => self.inc_r8(1),
+            0x0D => self.dec_r8(1),
+            0x14 => self.inc_r8(2),
+            0x15 => self.dec_r8(2),
+            0x1C => self.inc_r8(3),
+            0x1D => self.dec_r8(3),
+            0x24 => self.inc_r8(4),
+            0x25 => self.dec_r8(4),
+            0x2C => self.inc_r8(5),
+            0x2D => self.dec_r8(5),
+            0x34 => self.inc_hl(),
+            0x35 => self.dec_hl(),
+            0x3C => self.inc_r8(7),
+            0x3D => self.dec_r8(7),
+
+            // DAA, SCF, CPL, CCF
+            0x27 => self.daa(),
+            0x37 => self.scf(),
+            0x2F => self.cpl(),
+            0x3F => self.ccf(),
+
+            // ADD A r8
+            0x80..=0x87 => {
+                if instruction == 0x86 {
+                    self.add_a_hl();
+                    return;
+                }
+                self.add_a_r8(instruction & 0x0F);
+            }
+
+            // ADC A r8
+            0x88..=0x8F => {
+                if instruction == 0x8E {
+                    self.adc_a_hl();
+                    return;
+                }
+                self.adc_a_r8(instruction & 0x0F);
+            }
+
+            // SUB A r8
+            0x90..=0x97 => {
+                if instruction == 0x86 {
+                    self.sub_a_hl();
+                    return;
+                }
+                self.sub_a_r8(instruction & 0x0F);
+            }
+
+            // SBC A r8
+            0x98..=0x9F => {
+                if instruction == 0x8E {
+                    self.sbc_a_hl();
+                    return;
+                }
+                self.sbc_a_r8(instruction & 0x0F);
+            }
+
+            // AND A r8
+            0xA0..=0xA7 => {
+                if instruction == 0x86 {
+                    self.and_a_hl();
+                    return;
+                }
+                self.and_a_r8(instruction & 0x0F);
+            }
+
+            // XOR A r8
+            0xA8..=0xAF => {
+                if instruction == 0x8E {
+                    self.xor_a_hl();
+                    return;
+                }
+                self.xor_a_r8(instruction & 0x0F);
+            }
+
+            // OR A r8
+            0xB0..=0xB7 => {
+                if instruction == 0x86 {
+                    self.or_a_hl();
+                    return;
+                }
+                self.or_a_r8(instruction & 0x0F);
+            }
+
+            // CP A r8
+            0xB8..=0xBF => {
+                if instruction == 0x8E {
+                    self.cp_a_hl();
+                    return;
+                }
+                self.cp_a_r8(instruction & 0x0F);
+            }
+
+            // ADD A n8
+            0xC6 => {
+                let n8 = self.get_one_byte();
+                self.add_a_n8(n8);
+            }
+
+            // ADC A n8
+            0xCE => {
+                let n8 = self.get_one_byte();
+                self.adc_a_n8(n8);
+            }
+
+            // SUB A n8
+            0xD6 => {
+                let n8 = self.get_one_byte();
+                self.sub_a_n8(n8);
+            }
+
+            // SBC A n8
+            0xDE => {
+                let n8 = self.get_one_byte();
+                self.sbc_a_n8(n8);
+            }
+
+            // AND A n8
+            0xE6 => {
+                let n8 = self.get_one_byte();
+                self.and_a_n8(n8);
+            }
+
+            // XOR A n8
+            0xEE => {
+                let n8 = self.get_one_byte();
+                self.xor_a_n8(n8);
+            }
+
+            // OR A n8
+            0xF6 => {
+                let n8 = self.get_one_byte();
+                self.or_a_n8(n8);
+            }
+
+            // CP A n8
+            0xFE => {
+                let n8 = self.get_one_byte();
+                self.cp_a_n8(n8);
+            }
+
+            _ => {}
+        }
     }
 
     pub fn alu_16bit(&mut self, instruction: u8) {
@@ -547,10 +693,6 @@ impl CPU {
         println!("function STOP ignores {byte}: Must be implemented!");
     }
 
-    /* Study this Instruction */
-    fn daa(&mut self) {
-        println!("function DAA: Must be implemented!");
-    }
 
     /**************
      * Jump Calls *
@@ -725,16 +867,6 @@ impl CPU {
         self.set_flags_on_cond(FLAG_Z, sum == 0);
         self.clear_flags(FLAG_N);
         self.acc = (sum & 0xFF) as u8;
-    }
-
-    fn add_sp_e8(&mut self, e8: i8) {
-        let aux: i16 = self.sp.wrapping_add(e8 as u8 as u16) as i16;
-        let sum: u16 = aux.cast_unsigned();
-
-        self.set_flags_on_cond(FLAG_H, CPU::overflow_bit3_u8(e8.cast_unsigned(), CPU::get_low(self.sp)));
-        self.set_flags_on_cond(FLAG_C, CPU::overflow_bit7_u16(self.sp, e8 as u8 as u16));
-        self.clear_flags(FLAG_N | FLAG_Z);
-        self.sp = sum;
     }
 
     fn cp_a_r8(&mut self, r8: u8) {
@@ -1139,6 +1271,31 @@ impl CPU {
         self.clear_flags(FLAG_N | FLAG_H | FLAG_C);
     }
 
+    fn daa(&mut self) {
+        let n = self.get_flag(FLAG_N);
+        let mut adjust = 0;
+        if n == 1 {
+            if self.get_flag(FLAG_H) == 1 {
+                adjust += 0x6;
+            }
+            if self.get_flag(FLAG_C) == 1 {
+                adjust += 0x60;
+            }
+            self.acc = self.acc.wrapping_sub(adjust);
+        } else {
+            if self.get_flag(FLAG_H) == 1 || (self.acc & 0x0F > 0x09) {
+                adjust += 0x6;
+            }
+            if self.get_flag(FLAG_C) == 1 || (self.acc > 0x99) {
+                adjust += 0x60;
+                self.set_flags(FLAG_C);
+            }
+            self.acc = self.acc.wrapping_add(adjust);
+        }
+        self.set_flags_on_cond(FLAG_Z, self.acc == 0);
+        self.clear_flags(FLAG_H);
+    }
+
     /****************
      * ALU - 16 bit *
      ****************/
@@ -1161,6 +1318,16 @@ impl CPU {
         self.set_flags_on_cond(FLAG_H, CPU::overflow_bit11_u16(hl, self.sp));
         self.set_flags_on_cond(FLAG_C, sum > 0xFFFF);
         self.set_hl((sum & 0xFFFF) as u16);
+    }
+
+    fn add_sp_e8(&mut self, e8: i8) {
+        let aux: i16 = self.sp.wrapping_add(e8 as u8 as u16) as i16;
+        let sum: u16 = aux.cast_unsigned();
+
+        self.set_flags_on_cond(FLAG_H, CPU::overflow_bit3_u8(e8.cast_unsigned(), CPU::get_low(self.sp)));
+        self.set_flags_on_cond(FLAG_C, CPU::overflow_bit7_u16(self.sp, e8 as u8 as u16));
+        self.clear_flags(FLAG_N | FLAG_Z);
+        self.sp = sum;
     }
 
     fn dec_r16(&mut self, r16: u8) {
