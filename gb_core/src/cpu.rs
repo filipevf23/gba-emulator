@@ -95,7 +95,6 @@ pub struct CPU {
 impl CPU {
     pub fn new() -> Self {
         Self {
-            i: 0u16,
             acc: 0u8, 
             f: 0u8, 
             pc: 0u16,
