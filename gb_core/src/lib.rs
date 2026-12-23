@@ -1,5 +1,5 @@
-mod memory
-mod cpu
-mod gbc
+mod memory;
+mod cpu;
+mod gbc;
 
-pub use gbc::GBC
+pub use gbc::GBC;
