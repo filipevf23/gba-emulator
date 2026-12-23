@@ -78,7 +78,6 @@ impl TryFrom<u8> for R16Stk {
 
 
 pub struct CPU {
-    i: u16,             // address bus
     acc: u8,            // accumulator  A
     f:u8,               // flag register: [Z, N, H, C, 0, 0, 0, 0]         
     pc: u16,            // program counter
