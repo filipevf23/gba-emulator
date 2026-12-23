@@ -1,5 +1,3 @@
-use std::u16::MAX;
-
 use crate::memory::{read, write, get_next_instruction_byte};
 
 const FLAG_Z:    u8 = 1 << 7;   // Zero flag
@@ -427,7 +425,54 @@ impl CPU {
     }
     
     pub fn load_16bit(&mut self, instruction: u8) {
-        println!("Do something with {instruction}");
+        match instruction {
+            // LD r16 n16
+            0x02 => {
+                let n16 = self.get_two_bytes();
+                self.ld_r16_n16(0, n16);
+            }
+            0x12 => {
+                let n16 = self.get_two_bytes();
+                self.ld_r16_n16(1, n16);
+            }
+            0x22 => {
+                let n16 = self.get_two_bytes();
+                self.ld_r16_n16(2, n16);
+            }
+            0x32 => {
+                let n16 = self.get_two_bytes();
+                self.ld_r16_n16(3, n16);
+            }
+
+            // LD [a16] SP
+            0x08 => {
+                let a16 = self.get_two_bytes();
+                self.ld_a16_sp(a16);
+            }
+            
+            // POP
+            0xC1 => self.pop_r16(0),
+            0xD1 => self.pop_r16(1),
+            0xE1 => self.pop_r16(2),
+            0xF1 => self.pop_af(),
+
+            // PUSH
+            0xC5 => self.push_r16(0),
+            0xD5 => self.push_r16(1),
+            0xE5 => self.push_r16(2),
+            0xF5 => self.push_af(),
+
+            // LD HL, SP + e8
+            0xF8 => {
+                let e8 = self.get_one_byte();
+                self.ld_hl_sp_e8(e8 as i8);
+            }
+
+            // LD SP HL
+            0xF9 => self.ld_sp_hl(),
+
+            _ => {}
+        }
     }
 
     pub fn alu_8bit(&mut self, instruction: u8) {
@@ -581,7 +626,33 @@ impl CPU {
     }
 
     pub fn alu_16bit(&mut self, instruction: u8) {
-        println!("Do something with {instruction}");
+        match instruction {
+            // INC r16
+            0x03 => self.inc_r16(0),
+            0x13 => self.inc_r16(1),
+            0x23 => self.inc_r16(2),
+            0x33 => self.inc_r16(3),
+
+            // ADD HL r16
+            0x09 => self.add_hl_r16(0),
+            0x19 => self.add_hl_r16(1),
+            0x29 => self.add_hl_r16(2),
+            0x39 => self.add_hl_sp(),
+
+            // DEC r16
+            0x0B => self.dec_r16(0),
+            0x1B => self.dec_r16(1),
+            0x2B => self.dec_r16(2),
+            0x3B => self.dec_r16(3),
+
+            // ADD 
+            0xE8 => {
+                let e8 = self.get_one_byte();
+                self.add_sp_e8(e8 as i8);
+            }
+
+            _ => {}
+        }
     }
 
     pub fn bit_inst(&mut self, instruction: u8) {
@@ -1335,17 +1406,9 @@ impl CPU {
         self.set_r16(r16, value);
     }
 
-    fn dec_sp(&mut self) {
-        self.sp = self.sp.wrapping_sub(1u16);
-    }
-
     fn inc_r16(&mut self, r16: u8) {
         let value = self.get_r16(r16).wrapping_add(1u16);
         self.set_r16(r16, value);
-    }
-
-    fn inc_sp(&mut self) {
-        self.sp = self.sp.wrapping_add(1u16);
     }
 
 
@@ -1433,14 +1496,16 @@ impl CPU {
         write(n16 as usize, self.acc);
     }
 
-    fn ldh_n16_a(&mut self, n16: u16) {
-        let a = self.acc;
-        write((0xFF00 | CPU::get_low(n16) as u16) as usize, a);
-    }
-
     fn ldh_c_a(&mut self) {
         let a = self.acc;
         write((0xFF00 | self.c as u16) as usize, a);
+    }
+
+    fn ld_a16_sp(&mut self, a16: u16) {
+        let high = CPU::get_high(self.sp);
+        let low = CPU::get_low(self.sp);
+        write(a16 as usize, low);
+        write(a16.wrapping_add(1) as usize, high);
     }
 
     fn ld_a_r16(&mut self, r16: u8) {
@@ -1451,22 +1516,9 @@ impl CPU {
         self.acc = read(n16 as usize);
     }
 
-    fn ldh_a_n16(&mut self, n16: u16) {
-        self.acc = read((0xFF00 | (n16 & 0x00FF)) as usize);
-    }
-
     fn ldh_a_c(&mut self) {
         let addr: u16 = 0xFF00;
         self.acc = read((addr.wrapping_add(self.c as u16)) as usize);
-    }
-
-    fn ld_sp_n16(&mut self, n16: u16) {
-        self.sp = n16;
-    }
-
-    fn ld_n16_sp(&mut self, n16: u16) {
-        write(n16 as usize, CPU::get_low(self.sp));
-        write(n16.wrapping_add(1u16) as usize, CPU::get_high(self.sp));
     }
 
     fn ld_hl_sp_e8(&mut self, e8:i8) {
@@ -1508,7 +1560,7 @@ impl CPU {
         let high_byte: u8 = read(self.sp as usize);
         self.sp = self.sp.wrapping_add(1u16);
 
-        self.set_r16(r16, (high_byte as u16) << 8 | low_byte as u16);
+        self.set_r16_stk(r16, (high_byte as u16) << 8 | low_byte as u16);
     }
 
     fn push_af(&mut self) {
@@ -1519,7 +1571,7 @@ impl CPU {
     }
 
     fn push_r16(&mut self, r16: u8) {
-        let value: u16 = self.get_r16(r16);
+        let value: u16 = self.get_r16_stk(r16);
         self.sp = self.sp.wrapping_sub(1u16);
         write(self.sp as usize, CPU::get_high(value));
         self.sp = self.sp.wrapping_sub(1u16);
@@ -1644,6 +1696,28 @@ impl CPU {
     }
 
     #[inline]
+    fn set_r16_stk(&mut self, r16: u8, value:u16) {
+        let r = R16Stk::try_from(r16).expect("Register code not valid.");
+        match r {
+            R16Stk::BC => {self.set_bc(value);}
+            R16Stk::DE => {self.set_de(value);}
+            R16Stk::HL => {self.set_hl(value);}
+            R16Stk::AF => {self.set_af(value);}
+        }
+    }
+
+    #[inline]
+    fn get_r16_stk(&mut self, r16: u8) -> u16 {
+        let r = R16Stk::try_from(r16).expect("Register code not valid.");
+        match r {
+            R16Stk::BC => {self.get_bc()}
+            R16Stk::DE => {self.get_de()}
+            R16Stk::HL => {self.get_hl()}
+            R16Stk::AF => {self.get_af()}
+        }
+    }
+
+    #[inline]
     fn get_bc(&mut self) -> u16 {
         return ((self.b as u16) << 8) | (self.c as u16);
     }
@@ -1677,18 +1751,19 @@ impl CPU {
     }
 
     #[inline]
-    fn get_hl_as_addr(&mut self) -> u8 {
-        read(self.get_hl() as usize)
+    fn set_af(&mut self, value: u16) {
+        self.acc = CPU::get_high(value);
+        self.f = CPU::get_low(value) & 0xF0;
+    }
+
+    #[inline]
+    fn get_af(&mut self) -> u16 {
+        CPU::join_bytes(self.acc, self.f)
     }
 
     #[inline]
     fn pc_inc(&mut self) {
         self.pc = self.pc.wrapping_add(1);
-    }
-
-    #[inline]
-    fn pc_dec(&mut self) {
-        self.pc = self.pc.wrapping_sub(1);
     }
 
     #[inline]
@@ -1704,11 +1779,11 @@ impl CPU {
         self.pc_inc();
         CPU::join_bytes(high, low)
     }
+
     #[inline]
     fn get_one_byte(&mut self) -> u8 {
         let byte: u8 = get_next_instruction_byte(self.pc as usize);
         self.pc_inc();
         return byte;
     }
-
 }
