@@ -1,13 +1,16 @@
 use crate::cpu::CPU;
+use crate::gpu::GPU;
 
 pub struct GBC {
     cpu: CPU,
+    gpu: GPU,
 }
 
 impl GBC {
     pub fn new() -> Self {
         Self {
             cpu: CPU::new(),
+            gpu: GPU::new(),
         }
     }
 

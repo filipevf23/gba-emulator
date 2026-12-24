@@ -54,21 +54,34 @@ impl Memory {
     }
 
     fn write(&mut self, addr: usize, byte: u8) {
-        self.wram[addr]= byte;
+        self.wram[addr] = byte;
     }
 
     fn next_instruction(&self, addr: usize) -> u8 {
         self.rom[addr]
+    }
+
+    fn read_vram(&self, addr: usize) -> u8 {
+        self.vram[addr]
+    }
+
+    fn write_vram(&mut self, addr: usize, byte: u8) {
+        self.vram[addr] = byte;
     }
     
 }
 
 static MEMORY: OnceLock<RwLock<Memory>> = OnceLock::new();
 
+
+// function to access instance of Memory (Singleton)
 fn instance() -> &'static RwLock<Memory> {
     MEMORY.get_or_init(|| RwLock::new(Memory::new()))
 }
 
+
+
+// These functions will be called by the CPU ---
 pub fn read(addr: usize) -> u8 {
     let guard = instance().read().unwrap();
     guard.read(addr)
@@ -83,3 +96,17 @@ pub fn get_next_instruction_byte(addr: usize) -> u8 {
     let guard = instance().read().unwrap();
     guard.next_instruction(addr)
 }
+//---
+
+
+// These function will be called by the GPU ---
+pub fn read_gpu(addr: usize) -> u8 {
+    let guard = instance().read().unwrap();
+    guard.read_vram(addr)
+}
+
+pub fn write_gpu(addr: usize, byte: u8) {
+    let mut guard = instance().write().unwrap();
+    guard.write_vram(addr, byte);
+}
+//---
