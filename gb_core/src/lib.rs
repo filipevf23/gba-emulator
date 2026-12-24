@@ -1,6 +1,7 @@
 mod memory;
 mod cpu;
-mod gpu;
+mod ppu;
+mod apu;
 mod gbc;
 
 pub use gbc::GBC;

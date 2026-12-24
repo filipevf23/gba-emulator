@@ -14,6 +14,13 @@ const ADDITIONAL_WRAM: usize = 0xFF80;
 const ADDITIONAL_WRAM_SIZE: usize = 127;
 
 
+
+/*
+    VRAM in GBC consists of two banks of 8 kB of memory,
+    with register VBK acting as a switcher. 
+*/
+
+
 pub struct Memory {
 
     wram:       [u8; WRAM],             // Work RAM
@@ -100,12 +107,12 @@ pub fn get_next_instruction_byte(addr: usize) -> u8 {
 
 
 // These function will be called by the GPU ---
-pub fn read_gpu(addr: usize) -> u8 {
+pub fn read_ppu(addr: usize) -> u8 {
     let guard = instance().read().unwrap();
     guard.read_vram(addr)
 }
 
-pub fn write_gpu(addr: usize, byte: u8) {
+pub fn write_ppu(addr: usize, byte: u8) {
     let mut guard = instance().write().unwrap();
     guard.write_vram(addr, byte);
 }
