@@ -35,23 +35,37 @@ const   GB_FPS:         f64   = 59.7275;
 const   TILE_SIZE:      usize = 16;
 const   OBJECT_MAX:     usize = 40;
 
+
+ /* OAM Address Information */
 const   OAM_START:      usize = 0xFE00;
 const   OAM_END:        usize = 0xFE9F;
 
-
+/* Color Vectors for each GameBoy */
 static  GAMEBOY_DMG_COLORS: &'static[u32] = &[0x0F380F, 0x306230, 0x8BAC0F, 0x9BBC0F];
-static  CAMEBOY_PKT_COLORS: &'static[u32] = &[0x181818, 0x4A5138, 0x8C926B, 0xC5CAA4];
+static  GAMEBOY_PKT_COLORS: &'static[u32] = &[0x181818, 0x4A5138, 0x8C926B, 0xC5CAA4];
+// *) GameBoyColor has 2^15 colors, so vectors aren't used
+
+/* LCDC Flags */
+const ENABLE_BACKGROUND_AND_WINDOW_PRIORITY: u8 = 0;
+const ENABLE_OBJECT: u8 = 1;
+const OBJECT_SIZE: u8 = 2;
+const BACKGROUND_TILE_MAP: u8 = 3;
+const ENABLE_WINDOW: u8 = 4;
+const TILES_BACKGROUND_AND_WINDOW: u8 = 5;
+const TILE_MAP_AREA: u8 = 6;
+const ENABLE_LCD_AND_PPU: u8 =  7;
+
 
 pub struct PPU {
 
+        // Maybe these members are useless. Check this.
         tiles:          Vec<[ u8; TILE_SIZE ]>,
         sprites_8x8:    Vec< Sprite_8x8 >,
         sprites_8x16:   Vec< Sprite_8x16 >,
 
 
         // Registers
-
-        lcdc:           u8,         // [LCD & PPU enable, tile-map area, win-enable, bg&win_tiles, bg_tile_map, obj_size, obj_enable, bg&win_enab_priority]
+        lcdc:           u8,
 }
 
 impl PPU {
@@ -83,8 +97,20 @@ impl PPU {
     /* Transfer occurs during H-Blank periods. This avoids
        screen tearing, but can only transfer batches of 16 bytes. */
     pub fn h_blank_DMA() {
-
+        println!("Do something here.");
     }
 
+
+    /**************************
+     *    HELPER FUNCTIONS    *
+     **************************/
+
+    fn get_lcdc_flag(&self, flag: u8) -> u8 {
+        (self.lcdc >> flag) & 0x01
+    }
+
+    fn set_lcdc_flag(&mut self, flag: u8) {
+        self.lcdc |= 1u8 << flag;
+    }
     
 }
