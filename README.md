@@ -1,3 +1,3 @@
-**GameBoyAdvance Emulator in Rust**
+**GameBoyColor Emulator in Rust**
 
 *in progress...*
